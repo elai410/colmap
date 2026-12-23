@@ -73,7 +73,9 @@ void BindBitmap(pybind11::module& m) {
   using BitmapRescaleFilter = Bitmap::RescaleFilter;
   py::enum_<BitmapRescaleFilter> PyRescaleFilter(m, "BitmapRescaleFilter");
   PyRescaleFilter.value("BILINEAR", BitmapRescaleFilter::kBilinear)
-      .value("BOX", BitmapRescaleFilter::kBox);
+      .value("BOX", BitmapRescaleFilter::kBox)
+      .value("LANCZOS3", BitmapRescaleFilter::kLanczos3)
+      .value("CATMULL_ROM", BitmapRescaleFilter::kCatmullRom);
   AddStringToEnumConstructor(PyRescaleFilter);
 
   py::classh<Bitmap>(m, "Bitmap")

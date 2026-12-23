@@ -146,6 +146,8 @@ class Bitmap {
   enum class RescaleFilter {
     kBilinear,
     kBox,
+    kLanczos3,
+    kCatmullRom,
   };
   void Rescale(int new_width,
                int new_height,

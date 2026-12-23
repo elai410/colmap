@@ -150,6 +150,21 @@ bool IsEquivalentColorSpace(const std::string_view& colorspace1,
 #endif
 }
 
+const char* RescaleFilterToOIIOName(Bitmap::RescaleFilter filter) {
+  switch (filter) {
+    case Bitmap::RescaleFilter::kBilinear:
+      return "triangle";
+    case Bitmap::RescaleFilter::kBox:
+      return "box";
+    case Bitmap::RescaleFilter::kLanczos3:
+      return "lanczos3";
+    case Bitmap::RescaleFilter::kCatmullRom:
+      return "catmull-rom";
+  }
+  LOG(FATAL_THROW) << "Unknown rescale filter";
+  return "";
+}
+
 }  // namespace
 
 Bitmap::Bitmap()
@@ -642,27 +657,15 @@ void Bitmap::Rescale(const int new_width,
   OIIO::ImageBuf new_buf(
       OIIO::ImageSpec(new_width, new_height, channels_, OIIO::TypeDesc::UINT8),
       new_data.data());
-  switch (filter) {
-    case RescaleFilter::kBilinear:
-      // Unlike resample(), resize() applies antialiasing when downsampling.
+  // Unlike resample(), resize() applies antialiasing when downsampling.
+  const char* filter_name = RescaleFilterToOIIOName(filter);
 #if OIIO_VERSION >= OIIO_MAKE_VERSION(3, 0, 0)
-      THROW_CHECK(OIIO::ImageBufAlgo::resize(
-          new_buf, buf, {{"filtername", "triangle"}}));
+  THROW_CHECK(
+      OIIO::ImageBufAlgo::resize(new_buf, buf, {{"filtername", filter_name}}));
 #else
-      THROW_CHECK(OIIO::ImageBufAlgo::resize(
-          new_buf, buf, /*filtername=*/"triangle", /*filterwidth=*/0.0f));
+  THROW_CHECK(OIIO::ImageBufAlgo::resize(
+      new_buf, buf, filter_name, /*filterwidth=*/0.0f));
 #endif
-      break;
-    case RescaleFilter::kBox:
-#if OIIO_VERSION >= OIIO_MAKE_VERSION(3, 0, 0)
-      THROW_CHECK(
-          OIIO::ImageBufAlgo::resize(new_buf, buf, {{"filtername", "box"}}));
-#else
-      THROW_CHECK(OIIO::ImageBufAlgo::resize(
-          new_buf, buf, /*filtername=*/"box", /*filterwidth=*/0.0f));
-#endif
-      break;
-  }
 
   SetImageData(new_width, new_height, std::move(new_data));
 }

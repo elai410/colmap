@@ -30,6 +30,34 @@ void ScaleKeypoints(int bitmap_width,
   }
 }
 
+// EXPERIMENT ONLY (issue #5423): select the resize filter at runtime, so that a
+// single binary covers all variants. Unknown values throw instead of silently
+// falling back to the default. Logged, so each run documents its own filter.
+Bitmap::RescaleFilter ResizeFilterFromEnv() {
+  const std::string name =
+      GetEnvSafe("COLMAP_EXP_RESIZE_FILTER").value_or("triangle");
+  LOG(INFO) << "EXPERIMENT resize filter: " << name;
+  if (name == "triangle") {
+    return Bitmap::RescaleFilter::kBilinear;
+  } else if (name == "lanczos3") {
+    return Bitmap::RescaleFilter::kLanczos3;
+  } else if (name == "catmull-rom") {
+    return Bitmap::RescaleFilter::kCatmullRom;
+  }
+  LOG(FATAL_THROW) << "Unknown COLMAP_EXP_RESIZE_FILTER: " << name;
+  return Bitmap::RescaleFilter::kBilinear;
+}
+
+// EXPERIMENT ONLY (issue #5423): shrink the size limit by a few pixels. This
+// changes every feature without changing the blur, and so measures how much the
+// results move for no meaningful reason (placebo).
+int MaxImageSizeFromEnv(int max_image_size) {
+  const int size = max_image_size -
+                   std::stoi(GetEnvSafe("COLMAP_EXP_SIZE_DELTA").value_or("0"));
+  LOG(INFO) << "EXPERIMENT max image size: " << size;
+  return size;
+}
+
 void MaskFeatures(const Bitmap& mask,
                   FeatureKeypoints* keypoints,
                   FeatureDescriptors* descriptors) {
@@ -73,9 +101,11 @@ struct ImageData {
 class ImageResizerThread : public Thread {
  public:
   ImageResizerThread(int max_image_size,
+                     Bitmap::RescaleFilter filter,
                      JobQueue<ImageData>* input_queue,
                      JobQueue<ImageData>* output_queue)
       : max_image_size_(max_image_size),
+        filter_(filter),
         input_queue_(input_queue),
         output_queue_(output_queue) {
     THROW_CHECK_GT(max_image_size_, 0);
@@ -93,7 +123,7 @@ class ImageResizerThread : public Thread {
         auto& image_data = input_job.Data();
 
         if (image_data.status == ImageReader::Status::SUCCESS) {
-          image_data.bitmap->Thumbnail(max_image_size_);
+          image_data.bitmap->Thumbnail(max_image_size_, filter_);
         }
 
         output_queue_->Push(std::move(image_data));
@@ -104,6 +134,7 @@ class ImageResizerThread : public Thread {
   }
 
   const int max_image_size_;
+  const Bitmap::RescaleFilter filter_;
 
   JobQueue<ImageData>* input_queue_;
   JobQueue<ImageData>* output_queue_;
@@ -365,10 +396,15 @@ class FeatureExtractorController : public Thread {
     extractor_queue_ = std::make_unique<JobQueue<ImageData>>(kQueueSize);
     writer_queue_ = std::make_unique<JobQueue<ImageData>>(kQueueSize);
 
-    const int max_image_size = extraction_options_.EffMaxImageSize();
+    const int max_image_size =
+        MaxImageSizeFromEnv(extraction_options_.EffMaxImageSize());
+    const Bitmap::RescaleFilter resize_filter = ResizeFilterFromEnv();
     for (int i = 0; i < num_threads; ++i) {
-      resizers_.emplace_back(std::make_unique<ImageResizerThread>(
-          max_image_size, resizer_queue_.get(), extractor_queue_.get()));
+      resizers_.emplace_back(
+          std::make_unique<ImageResizerThread>(max_image_size,
+                                               resize_filter,
+                                               resizer_queue_.get(),
+                                               extractor_queue_.get()));
     }
 
     // Determine if GPU extraction should be used. SIFT GPU extraction is not
