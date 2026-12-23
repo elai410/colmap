@@ -13,9 +13,11 @@ each, and prints a table to paste into the issue:
 Every repeat uses another image size and random seed, because repeating the same
 features says little about luck. The variants of one repeat take turns, so the
 table is already useful if you stop early. Run the same command to continue.
+With other options, use another --out.
 
 Needs only Python 3.9 and a colmap built from this branch. The images are only
-read, and nothing is sent anywhere. The table contains no image names.
+read, and nothing is sent anywhere. The table contains no image names, but the
+extraction.log files do, and also GPS positions.
 
   python3 issue_5423.py --colmap build/src/colmap/exe/colmap \\
       --images IMAGES --out OUT
@@ -57,8 +59,49 @@ def run(cmd: list, log_path: Path, env: dict) -> float:
         ).returncode
     # The mapper also fails if it finds no model, which is a valid result.
     if code and NO_MODEL_MESSAGE not in log_path.read_text(errors="replace"):
-        raise SystemExit(f"{cmd[1]} failed, see {log_path}")
+        raise SystemExit(
+            f"{cmd[1]} failed, see {log_path}\n"
+            "Please only share the error message. The extraction logs also "
+            "contain image names and GPS positions."
+        )
     return time.perf_counter() - start
+
+
+def check_options(args: argparse.Namespace) -> None:
+    """Refuse to mix results of different options in one folder."""
+    options = {
+        "images": str(args.images.resolve()),
+        "max_image_size": args.max_image_size,
+        "matcher": args.matcher,
+        "extractor_args": args.extractor_args,
+        "matcher_args": args.matcher_args,
+        "mapper_args": args.mapper_args,
+    }
+    path = args.out / "options.json"
+    args.out.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_text(json.dumps(options, indent=1))
+    elif json.loads(path.read_text()) != options:
+        raise SystemExit(
+            f"{args.out} has results of other options, use another --out"
+        )
+
+
+def describe_run(args: argparse.Namespace) -> str:
+    """Return the version and options, which the table alone would not show."""
+    output = subprocess.run(
+        [args.colmap, "version"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ).stdout
+    version = next(
+        (line for line in output.splitlines() if line.startswith("COLMAP")),
+        "unknown COLMAP version",
+    )
+    options = [args.extractor_args, args.matcher_args, args.mapper_args]
+    extra = " ".join(filter(None, options)) or "none"
+    return f"{version}, {args.matcher}, extra options: {extra}"
 
 
 def count_images(model_path: Path) -> int:
@@ -108,6 +151,7 @@ def run_variant(args: argparse.Namespace, variant: str, repeat: int) -> dict:
                 f"{extraction_log} does not contain '{expected.strip()}'. "
                 "Was this colmap built from this branch?"
             )
+    matching_log = path / "matching.log"
     run(
         [
             args.colmap, args.matcher,
@@ -115,9 +159,23 @@ def run_variant(args: argparse.Namespace, variant: str, repeat: int) -> dict:
             "--TwoViewGeometry.random_seed", repeat,
             *shlex.split(args.matcher_args),
         ],
-        path / "matching.log",
+        matching_log,
         env,
     )  # fmt: skip
+    with closing(sqlite3.connect(database_path)) as connection:
+        num_images, num_keypoints = connection.execute(
+            "SELECT COUNT(*), COALESCE(SUM(rows), 0) FROM keypoints"
+        ).fetchone()
+        num_pairs = connection.execute(
+            "SELECT COUNT(*) FROM two_view_geometries WHERE rows > 0"
+        ).fetchone()[0]
+    # The matcher reports success even if the GPU ran out of memory.
+    log = matching_log.read_text(errors="replace")
+    if num_pairs == 0 or "Feature matching failed" in log:
+        raise SystemExit(
+            f"Matching failed ({num_images} images, {num_pairs} matched "
+            f"pairs), see {matching_log}. The same command tries again."
+        )
     run(
         [
             args.colmap, "mapper",
@@ -131,13 +189,6 @@ def run_variant(args: argparse.Namespace, variant: str, repeat: int) -> dict:
         env,
     )  # fmt: skip
 
-    with closing(sqlite3.connect(database_path)) as connection:
-        num_images, num_keypoints = connection.execute(
-            "SELECT COUNT(*), COALESCE(SUM(rows), 0) FROM keypoints"
-        ).fetchone()
-        num_pairs = connection.execute(
-            "SELECT COUNT(*) FROM two_view_geometries WHERE rows > 0"
-        ).fetchone()[0]
     result = {
         "variant": variant,
         "repeat": repeat + 1,
@@ -156,9 +207,10 @@ def run_variant(args: argparse.Namespace, variant: str, repeat: int) -> dict:
     return result
 
 
-def print_table(results: list) -> None:
+def print_table(description: str, results: list) -> None:
+    print(f"\n{description}\n")
     print(
-        "\n| Variant | Repeat | Image size | Images per model | Input images "
+        "| Variant | Repeat | Image size | Images per model | Input images "
         "| Keypoints per image | Verified pairs | Extraction (s) |"
     )
     print("|---|---|---|---|---|---|---|---|")
@@ -190,6 +242,8 @@ def main() -> None:
     if colmap is None:
         raise SystemExit(f"{args.colmap} is not a program")
     args.colmap = colmap
+    check_options(args)
+    description = describe_run(args)
 
     results = []
     for repeat in range(args.repeats):
@@ -197,7 +251,7 @@ def main() -> None:
             results.append(run_variant(args, variant, repeat))
             done = f"{len(results)}/{args.repeats * len(VARIANTS)}"
             print(done, json.dumps(results[-1]), flush=True)
-        print_table(results)
+        print_table(description, results)
 
 
 if __name__ == "__main__":
