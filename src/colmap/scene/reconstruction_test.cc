@@ -1247,8 +1247,11 @@ TEST(Reconstruction, TranscribeImageIdsToDatabaseWithFrames) {
   }
 
   Reconstruction reconstruction = orig_reconstruction;
+  const Frame* frame1 = &reconstruction.Frame(1);
   reconstruction.TranscribeImageIdsToDatabase(*database);
   EXPECT_TRUE(reconstruction.IsValid());
+  // References to frames must remain valid.
+  EXPECT_EQ(&reconstruction.Frame(2), frame1);
   EXPECT_EQ(reconstruction.NumRegImages(), orig_reconstruction.NumRegImages());
   for (const auto& [image_id, image] : orig_reconstruction.Images()) {
     const Image& new_image = reconstruction.Image(image_id + 1);

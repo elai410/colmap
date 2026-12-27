@@ -937,8 +937,18 @@ void Reconstruction::TranscribeImageIdsToDatabase(const Database& database) {
         << " in the database";
   }
 
+  // Reuse the existing map nodes, such that references to frames remain valid.
+  NodeHashMap<frame_t, class Frame> rekeyed_frames;
+  rekeyed_frames.reserve(NumFrames());
+  for (const auto& [old_frame_id, new_frame_id] : old_to_new_frame_ids) {
+    auto frame_node = frames_.extract(old_frame_id);
+    frame_node.key() = new_frame_id;
+    frame_node.mapped() = std::move(new_frames.at(new_frame_id));
+    rekeyed_frames.insert(std::move(frame_node));
+  }
+  frames_ = std::move(rekeyed_frames);
+
   images_ = std::move(new_images);
-  frames_ = std::move(new_frames);
   for (auto& [_, image] : images_) {
     image.SetFramePtr(&Frame(image.FrameId()));
   }
