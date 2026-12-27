@@ -908,9 +908,18 @@ void Reconstruction::TranscribeImageIdsToDatabase(const Database& database) {
   NodeHashMap<frame_t, class Frame> new_frames;
   new_frames.reserve(NumFrames());
   for (const auto& [old_frame_id, frame] : frames_) {
-    // Frames without images have no counterpart in the database.
-    const frame_t new_frame_id =
-        old_to_new_frame_ids.emplace(old_frame_id, old_frame_id).first->second;
+    const auto [frame_id_it, is_empty_frame] =
+        old_to_new_frame_ids.emplace(old_frame_id, old_frame_id);
+    frame_t& new_frame_id = frame_id_it->second;
+    if (is_empty_frame) {
+      // Frames without images have no counterpart in the database, so make sure
+      // that their identifier is not used by another frame.
+      while (new_frames.count(new_frame_id) > 0 ||
+             database.ExistsFrame(new_frame_id) ||
+             database.ExistsImage(new_frame_id)) {
+        ++new_frame_id;
+      }
+    }
     class Frame new_frame = frame;
     new_frame.SetFrameId(new_frame_id);
     new_frame.ClearDataIds();

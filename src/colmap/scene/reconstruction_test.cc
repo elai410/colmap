@@ -1208,6 +1208,13 @@ TEST(Reconstruction, TranscribeImageIdsToDatabaseWithFrames) {
   SynthesizeDataset(options, &orig_reconstruction);
   // The database has no keypoints.
   orig_reconstruction.DeleteAllPoints2DAndPoints3D();
+  // Add a frame without images, whose identifier is used by another frame in
+  // the database.
+  Frame empty_frame;
+  empty_frame.SetFrameId(orig_reconstruction.NumFrames() + 1);
+  empty_frame.SetRigId(orig_reconstruction.Rigs().begin()->first);
+  empty_frame.SetRigFromWorld(Rigid3d());
+  orig_reconstruction.AddFrame(empty_frame);
 
   // Shift the image and frame identifiers in the database by one, such that
   // they partially overlap with the ones in the reconstruction.
@@ -1226,6 +1233,9 @@ TEST(Reconstruction, TranscribeImageIdsToDatabaseWithFrames) {
     database->WriteImage(db_image, /*use_image_id=*/true);
   }
   for (const auto& [frame_id, frame] : orig_reconstruction.Frames()) {
+    if (frame_id == empty_frame.FrameId()) {
+      continue;
+    }
     Frame db_frame;
     db_frame.SetFrameId(frame_id + 1);
     db_frame.SetRigId(frame.RigId());
