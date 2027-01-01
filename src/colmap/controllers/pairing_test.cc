@@ -9,7 +9,12 @@
 #include "colmap/util/eigen_matchers.h"
 #include "colmap/util/testing.h"
 
+#include <atomic>
+#include <chrono>
 #include <fstream>
+#include <future>
+#include <memory>
+#include <thread>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -134,6 +139,51 @@ TEST(VocabTreePairGenerator, DoesNotDeadlockOnFailedQuery) {
   }
   EXPECT_TRUE(generator.Next().empty());
   EXPECT_TRUE(generator.HasFinished());
+}
+
+TEST(VocabTreePairGenerator, DestructionWithPendingQueries) {
+  constexpr int kNumImages = 5;
+  auto database = Database::Open(kInMemorySqliteDatabasePath);
+  CreateSyntheticDatabase(kNumImages, *database);
+  const std::vector<Image> images = database->ReadAllImages();
+  CHECK_EQ(images.size(), kNumImages);
+
+  VocabTreePairingOptions options;
+  options.vocab_tree_path = CreateTestDir() / "vocab_tree.txt";
+  CreateSyntheticVisualIndex()->Write(options.vocab_tree_path);
+  // The result queue holds as many results as there are threads. So, after
+  // consuming the first result, the second one fills the queue and the third
+  // query blocks until the queue is stopped.
+  options.num_threads = 1;
+  const image_t pending_image_id = images[2].ImageId();
+
+  std::promise<void> query_started;
+  std::atomic<bool> query_running = false;
+  // Invoked when the generator destroys its filter.
+  std::shared_ptr<void> filter_guard(
+      nullptr, [&query_running](void*) { EXPECT_FALSE(query_running); });
+  auto filter = [&query_started,
+                 &query_running,
+                 pending_image_id,
+                 filter_guard = std::move(filter_guard)](
+                    const image_t image_id1, const image_t image_id2) {
+    // Each image retrieves itself exactly once.
+    if (image_id1 == pending_image_id && image_id2 == pending_image_id) {
+      query_running = true;
+      query_started.set_value();
+      // Keep the query running while the generator is being destroyed.
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      query_running = false;
+    }
+    return true;
+  };
+
+  // Must neither crash nor deadlock when destroyed with unconsumed results.
+  VocabTreePairGenerator generator(
+      options, database, /*query_image_ids=*/{}, std::move(filter));
+  EXPECT_EQ(generator.Next().size(), kNumImages);
+  ASSERT_EQ(query_started.get_future().wait_for(std::chrono::seconds(10)),
+            std::future_status::ready);
 }
 
 TEST(SequentialPairGenerator, Linear) {

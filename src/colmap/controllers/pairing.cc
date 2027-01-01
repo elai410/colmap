@@ -277,6 +277,14 @@ VocabTreePairGenerator::VocabTreePairGenerator(
           query_image_ids,
           std::move(image_pair_filter)) {}
 
+VocabTreePairGenerator::~VocabTreePairGenerator() {
+  // Queries may still be running, if not all results were consumed. Stop the
+  // queue first to unblock them, and wait for them before destroying any
+  // members they use.
+  queue_.Stop();
+  thread_pool_.Stop();
+}
+
 void VocabTreePairGenerator::Reset() {
   query_idx_ = 0;
   result_idx_ = 0;
@@ -399,7 +407,8 @@ void VocabTreePairGenerator::Query(const image_t image_id) {
     retrieval.image_scores.clear();
   }
 
-  THROW_CHECK(queue_.Push(std::move(retrieval)));
+  // The result is discarded, if the generator is being destroyed.
+  queue_.Push(std::move(retrieval));
 }
 
 SequentialPairGenerator::SequentialPairGenerator(
