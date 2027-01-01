@@ -424,6 +424,10 @@ they can be merged into a single model as post-processing step::
         --input_path2 /path/to/sub-model2 \
         --output_path /path/to/merged-model
 
+The sub-models must be reconstructed from the same database, because the merge
+relies on consistent identifiers and features. If the merge fails, the
+command exits with an error and writes no output.
+
 To improve the quality of the alignment between the two sub-models, it is
 recommended to run another global bundle adjustment after the merge::
 

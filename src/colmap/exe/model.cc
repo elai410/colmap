@@ -768,7 +768,8 @@ int RunModelMerger(int argc, char** argv) {
     LOG(INFO) << StringPrintf("Images: %d", reconstruction2.NumRegImages());
     LOG(INFO) << StringPrintf("Points: %d", reconstruction2.NumPoints3D());
   } else {
-    LOG(INFO) << "=> Merge failed";
+    LOG(ERROR) << "=> Merge failed";
+    return EXIT_FAILURE;
   }
 
   reconstruction2.Write(output_path);
