@@ -113,3 +113,25 @@ def test_image_reader_options_check() -> None:
 )
 def test_public_api_callable(name: str) -> None:
     assert callable(getattr(pycolmap, name))
+
+
+def test_undistort_images_unknown_image_names(tmp_path: Path) -> None:
+    image_dir = tmp_path / "images"
+    image_dir.mkdir()
+    sparse_dir = tmp_path / "sparse"
+    sparse_dir.mkdir()
+    output_dir = tmp_path / "output"
+    reconstruction = pycolmap.synthesize_dataset(
+        pycolmap.SyntheticDatasetOptions(num_frames_per_rig=2, num_points3D=10)
+    )
+    reconstruction.write(sparse_dir)
+
+    with pytest.raises(ValueError, match="None of the images"):
+        pycolmap.undistort_images(
+            output_dir, sparse_dir, image_dir, image_names=["unknown.png"]
+        )
+    assert not (output_dir / "images").exists()
+
+    # Without image names, all images are undistorted.
+    pycolmap.undistort_images(output_dir, sparse_dir, image_dir)
+    assert (output_dir / "images").exists()
