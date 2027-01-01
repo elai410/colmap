@@ -622,22 +622,23 @@ int RunModelConverter(int argc, char** argv) {
   Reconstruction reconstruction;
   reconstruction.Read(input_path);
 
+  bool success = true;
   StringToLower(&output_type);
   if (output_type == "bin") {
     reconstruction.WriteBinary(output_path);
   } else if (output_type == "txt") {
     reconstruction.WriteText(output_path);
   } else if (output_type == "nvm") {
-    ExportNVM(reconstruction, output_path, skip_distortion);
+    success = ExportNVM(reconstruction, output_path, skip_distortion);
   } else if (output_type == "bundler") {
-    ExportBundler(reconstruction,
-                  AddFileExtension(output_path, ".bundle.out"),
-                  AddFileExtension(output_path, ".list.txt"),
-                  skip_distortion);
+    success = ExportBundler(reconstruction,
+                            AddFileExtension(output_path, ".bundle.out"),
+                            AddFileExtension(output_path, ".list.txt"),
+                            skip_distortion);
   } else if (output_type == "r3d") {
-    ExportRecon3D(reconstruction, output_path, skip_distortion);
+    success = ExportRecon3D(reconstruction, output_path, skip_distortion);
   } else if (output_type == "cam") {
-    ExportCam(reconstruction, output_path, skip_distortion);
+    success = ExportCam(reconstruction, output_path, skip_distortion);
   } else if (output_type == "ply") {
     ExportPLY(reconstruction, output_path);
   } else if (output_type == "vrml") {
@@ -649,6 +650,11 @@ int RunModelConverter(int argc, char** argv) {
                Eigen::Vector3d(1, 0, 0));
   } else {
     LOG(ERROR) << "Invalid `output_type`";
+    return EXIT_FAILURE;
+  }
+
+  if (!success) {
+    LOG(ERROR) << "Failed to export model: unsupported camera model";
     return EXIT_FAILURE;
   }
 
