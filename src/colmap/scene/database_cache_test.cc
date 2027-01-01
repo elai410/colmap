@@ -156,6 +156,15 @@ TEST(DatabaseCache, ConstructFromDatabase) {
             1);
 }
 
+TEST(DatabaseCache, ConstructFromDatabaseWithUnusedCamera) {
+  auto database = CreateTestDatabase();
+  database->WriteCamera(database->ReadCamera(1));
+  auto cache = DatabaseCache::Create(*database, {});
+  EXPECT_EQ(cache->NumCameras(), 3);
+  // No rig is created, as all images have a frame.
+  EXPECT_EQ(cache->NumRigs(), 1);
+}
+
 TEST(DatabaseCache, ReloadReplacesCachedData) {
   auto database = CreateTestDatabase();
   DatabaseCache cache;
@@ -241,6 +250,12 @@ std::shared_ptr<Database> CreateLegacyTestDatabase() {
 TEST(DatabaseCache, ConstructFromLegacyDatabaseWithoutRigsAndFrames) {
   auto database = CreateLegacyTestDatabase();
   auto cache = DatabaseCache::Create(*database, {});
+  EXPECT_EQ(cache->NumRigs(), 1);
+  EXPECT_EQ(cache->NumFrames(), 3);
+  for (const auto& [image_id, image] : cache->Images()) {
+    EXPECT_EQ(image.FrameId(), image_id);
+    EXPECT_EQ(cache->Frame(image.FrameId()).RigId(), image.CameraId());
+  }
   EXPECT_EQ(cache->NumCameras(), 1);
   EXPECT_EQ(cache->NumImages(), 3);
   EXPECT_EQ(cache->NumPosePriors(), 0);
@@ -286,6 +301,91 @@ TEST(DatabaseCache, ConstructFromLegacyDatabaseWithCustomImages) {
   EXPECT_TRUE(cache->CorrespondenceGraph()->ExistsImage(3));
   EXPECT_EQ(cache->CorrespondenceGraph()->NumCorrespondencesForImage(3), 1);
   EXPECT_EQ(cache->CorrespondenceGraph()->NumObservationsForImage(3), 1);
+}
+
+TEST(DatabaseCache, ConstructFromLegacyDatabaseWithUnusedCamera) {
+  auto database = CreateLegacyTestDatabase();
+  Camera camera = database->ReadCamera(1);
+  camera.camera_id = database->WriteCamera(camera);
+  auto cache = DatabaseCache::Create(*database, {});
+  EXPECT_EQ(cache->NumCameras(), 2);
+  EXPECT_EQ(cache->NumRigs(), 2);
+  ASSERT_TRUE(cache->ExistsRig(camera.camera_id));
+  EXPECT_TRUE(cache->Rig(camera.camera_id).IsRefSensor(camera.SensorId()));
+}
+
+// New images are added with rigs and frames, whose identifiers start from 1,
+// same as the identifiers of the legacy cameras and images. In addition, there
+// is a legacy camera and image with identifier 0, which is valid.
+TEST(DatabaseCache, ConstructFromLegacyDatabaseWithNewImage) {
+  DatabaseCache::Options options;
+  options.load_all_images = true;
+
+  struct TestCase {
+    std::string name;
+    bool new_camera;
+    bool legacy_camera_in_rig;
+    bool write_frame;
+    size_t num_expected_rigs;
+  };
+  for (const TestCase& test_case : std::vector<TestCase>{
+           {"same camera", false, false, true, 2},
+           {"new camera", true, false, true, 3},
+           {"new camera in rig with legacy camera", true, true, true, 2},
+           {"new camera without frame", true, false, false, 3}}) {
+    SCOPED_TRACE(test_case.name);
+    auto database = CreateLegacyTestDatabase();
+    const Camera legacy_camera = database->ReadCamera(1);
+    Camera camera0 = legacy_camera;
+    camera0.camera_id = 0;
+    database->WriteCamera(camera0, /*use_camera_id=*/true);
+    Image image0;
+    image0.SetImageId(0);
+    image0.SetName("image0");
+    image0.SetCameraId(camera0.camera_id);
+    database->WriteImage(image0, /*use_image_id=*/true);
+    Camera camera = legacy_camera;
+    if (test_case.new_camera) {
+      camera.camera_id = database->WriteCamera(camera);
+    }
+    Rig rig;
+    rig.AddRefSensor(camera.SensorId());
+    if (test_case.legacy_camera_in_rig) {
+      rig.AddSensor(legacy_camera.SensorId(), Rigid3d());
+    }
+    rig.SetRigId(database->WriteRig(rig));
+    ASSERT_EQ(rig.RigId(), 1);
+    Image image;
+    image.SetName("image4");
+    image.SetCameraId(camera.camera_id);
+    image.SetImageId(database->WriteImage(image));
+    if (test_case.write_frame) {
+      Frame frame;
+      frame.SetRigId(rig.RigId());
+      frame.AddDataId(image.DataId());
+      ASSERT_EQ(database->WriteFrame(frame), 1);
+    }
+
+    auto cache = DatabaseCache::Create(*database, options);
+
+    EXPECT_EQ(cache->NumRigs(), test_case.num_expected_rigs);
+    EXPECT_EQ(cache->NumFrames(), 5);
+    EXPECT_EQ(cache->NumImages(), 5);
+    for (const auto& [_, cached_image] : cache->Images()) {
+      const data_t data_id = cached_image.DataId();
+      ASSERT_TRUE(cache->ExistsFrame(cached_image.FrameId()));
+      const Frame& frame = cache->Frame(cached_image.FrameId());
+      EXPECT_THAT(frame.DataIds(), testing::ElementsAre(data_id));
+      ASSERT_TRUE(cache->ExistsRig(frame.RigId()));
+      EXPECT_TRUE(cache->Rig(frame.RigId()).HasSensor(data_id.sensor_id));
+    }
+
+    // The existing rigs and frames are loaded unchanged.
+    EXPECT_EQ(cache->Rig(rig.RigId()), rig);
+    for (const Frame& frame : database->ReadAllFrames()) {
+      EXPECT_EQ(cache->Frame(frame.FrameId()), frame);
+    }
+  }
 }
 
 TEST(DatabaseCache, ConstructFromCustom) {
