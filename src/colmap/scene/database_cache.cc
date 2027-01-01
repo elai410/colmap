@@ -37,8 +37,8 @@ std::vector<Eigen::Vector2d> FeatureKeypointsToPointsVector(
 
 // For backwards compatibility with databases from before having support for
 // rigs/frames, possibly with new images added since, creates a frame for each
-// image and a rig for each camera without one. New identifiers are offset by
-// the largest existing one to avoid collisions.
+// image and a rig for each camera without one. New identifiers are larger than
+// all existing ones to avoid collisions.
 void CreateMissingRigsAndFrames(const NodeHashMap<camera_t, Camera>& cameras,
                                 std::vector<Image>& images,
                                 NodeHashMap<rig_t, Rig>& rigs,
@@ -49,17 +49,17 @@ void CreateMissingRigsAndFrames(const NodeHashMap<camera_t, Camera>& cameras,
     return;
   }
 
-  rig_t max_rig_id = 0;
+  rig_t rig_id_offset = 0;
   FlatHashMap<sensor_t, rig_t> sensor_to_rig_id;
   for (const auto& [rig_id, rig] : rigs) {
-    max_rig_id = std::max(max_rig_id, rig_id);
+    rig_id_offset = std::max(rig_id_offset, rig_id + 1);
     for (const sensor_t& sensor_id : rig.SensorIds()) {
       sensor_to_rig_id.emplace(sensor_id, rig_id);
     }
   }
 
   for (const auto& [camera_id, camera] : cameras) {
-    const rig_t rig_id = max_rig_id + camera_id;
+    const rig_t rig_id = rig_id_offset + camera_id;
     if (sensor_to_rig_id.emplace(camera.SensorId(), rig_id).second) {
       Rig rig;
       rig.SetRigId(rig_id);
@@ -68,9 +68,9 @@ void CreateMissingRigsAndFrames(const NodeHashMap<camera_t, Camera>& cameras,
     }
   }
 
-  frame_t max_frame_id = 0;
+  frame_t frame_id_offset = 0;
   for (const auto& [frame_id, _] : frames) {
-    max_frame_id = std::max(max_frame_id, frame_id);
+    frame_id_offset = std::max(frame_id_offset, frame_id + 1);
   }
 
   for (Image& image : images) {
@@ -78,7 +78,7 @@ void CreateMissingRigsAndFrames(const NodeHashMap<camera_t, Camera>& cameras,
       continue;
     }
     Frame frame;
-    frame.SetFrameId(max_frame_id + image.ImageId());
+    frame.SetFrameId(frame_id_offset + image.ImageId());
     frame.SetRigId(sensor_to_rig_id.at(image.DataId().sensor_id));
     frame.AddDataId(image.DataId());
     image.SetFrameId(frame.FrameId());

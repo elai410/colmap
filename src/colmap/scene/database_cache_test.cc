@@ -315,7 +315,8 @@ TEST(DatabaseCache, ConstructFromLegacyDatabaseWithUnusedCamera) {
 }
 
 // New images are added with rigs and frames, whose identifiers start from 1,
-// same as the identifiers of the legacy cameras and images.
+// same as the identifiers of the legacy cameras and images. In addition, there
+// is a legacy camera and image with identifier 0, which is valid.
 TEST(DatabaseCache, ConstructFromLegacyDatabaseWithNewImage) {
   DatabaseCache::Options options;
   options.load_all_images = true;
@@ -328,13 +329,21 @@ TEST(DatabaseCache, ConstructFromLegacyDatabaseWithNewImage) {
     size_t num_expected_rigs;
   };
   for (const TestCase& test_case : std::vector<TestCase>{
-           {"same camera", false, false, true, 1},
-           {"new camera", true, false, true, 2},
-           {"new camera in rig with legacy camera", true, true, true, 1},
-           {"new camera without frame", true, false, false, 2}}) {
+           {"same camera", false, false, true, 2},
+           {"new camera", true, false, true, 3},
+           {"new camera in rig with legacy camera", true, true, true, 2},
+           {"new camera without frame", true, false, false, 3}}) {
     SCOPED_TRACE(test_case.name);
     auto database = CreateLegacyTestDatabase();
     const Camera legacy_camera = database->ReadCamera(1);
+    Camera camera0 = legacy_camera;
+    camera0.camera_id = 0;
+    database->WriteCamera(camera0, /*use_camera_id=*/true);
+    Image image0;
+    image0.SetImageId(0);
+    image0.SetName("image0");
+    image0.SetCameraId(camera0.camera_id);
+    database->WriteImage(image0, /*use_image_id=*/true);
     Camera camera = legacy_camera;
     if (test_case.new_camera) {
       camera.camera_id = database->WriteCamera(camera);
@@ -360,8 +369,8 @@ TEST(DatabaseCache, ConstructFromLegacyDatabaseWithNewImage) {
     auto cache = DatabaseCache::Create(*database, options);
 
     EXPECT_EQ(cache->NumRigs(), test_case.num_expected_rigs);
-    EXPECT_EQ(cache->NumFrames(), 4);
-    EXPECT_EQ(cache->NumImages(), 4);
+    EXPECT_EQ(cache->NumFrames(), 5);
+    EXPECT_EQ(cache->NumImages(), 5);
     for (const auto& [_, cached_image] : cache->Images()) {
       const data_t data_id = cached_image.DataId();
       ASSERT_TRUE(cache->ExistsFrame(cached_image.FrameId()));
