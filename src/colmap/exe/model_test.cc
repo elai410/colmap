@@ -150,6 +150,38 @@ INSTANTIATE_TEST_SUITE_P(
         GPSBoxTestParam{Eigen::Quaterniond(0.5, -0.1, 0.7, 0.3).normalized(),
                         Eigen::Vector3d(0.15, 0.2, 20000)}));
 
+TEST(ModelCropper, GPSPointBeyondBoxCorners) {
+  const auto test_path = CreateTestDir();
+  CreateDirIfNotExists(test_path / "input");
+  CreateDirIfNotExists(test_path / "output");
+  Sim3d().ToFile(test_path / "ecef_from_model.txt");
+
+  // The ECEF x coordinate is largest at longitude 0, which is neither at a
+  // corner nor at the center of the longitude range.
+  Reconstruction reconstruction;
+  reconstruction.AddPoint3D(
+      GPSTransform(GPSTransform::Ellipsoid::WGS84)
+          .EllipsoidToECEF({Eigen::Vector3d(47.00000001, 0, 499.99)})[0],
+      Track());
+  reconstruction.Write(test_path / "input");
+
+  ASSERT_EQ(RunCommand(RunModelCropper,
+                       {"model_cropper",
+                        "--input_path",
+                        (test_path / "input").string(),
+                        "--output_path",
+                        (test_path / "output").string(),
+                        "--boundary",
+                        "47,-0.04,400,47.1,0.06,500",
+                        "--gps_transform_path",
+                        (test_path / "ecef_from_model.txt").string()}),
+            EXIT_SUCCESS);
+
+  Reconstruction output;
+  output.Read(test_path / "output");
+  EXPECT_EQ(output.NumPoints3D(), 1);
+}
+
 TEST(ModelCropper, ModelCoordinates) {
   const auto test_path = CreateTestDir();
   CreateDirIfNotExists(test_path / "input");

@@ -18,38 +18,47 @@
 #include "colmap/util/misc.h"
 #include "colmap/util/threading.h"
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 
 namespace colmap {
 namespace {
 
-// Compute the axis-aligned box in model coordinates that encloses a
+// Compute an axis-aligned box in model coordinates that contains a
 // latitude/longitude/altitude (WGS84) box. The model axes are generally not
-// aligned with east/north/up, so the minimum and maximum corners alone are not
-// sufficient. In addition to all corners, sample the centers between them,
-// since the surface bulges outwards due to the curvature of the Earth.
+// aligned with east/north/up, so all corners are needed and the result can be
+// larger than the requested region.
 Eigen::AlignedBox3d ComputeModelBoxFromGPSBox(
     const Sim3d& model_from_ecef, const Eigen::AlignedBox3d& lat_lon_alt_box) {
-  const Eigen::Vector3d min = lat_lon_alt_box.min();
-  const Eigen::Vector3d half_extent = 0.5 * lat_lon_alt_box.diagonal();
-  std::vector<Eigen::Vector3d> lat_lon_alts;
-  lat_lon_alts.reserve(27);
-  for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      for (int k = 0; k < 3; ++k) {
-        lat_lon_alts.push_back(
-            min + half_extent.cwiseProduct(Eigen::Vector3d(i, j, k)));
-      }
-    }
+  std::vector<Eigen::Vector3d> corners;
+  corners.reserve(8);
+  for (int i = 0; i < 8; ++i) {
+    corners.push_back(lat_lon_alt_box.corner(
+        static_cast<Eigen::AlignedBox3d::CornerType>(i)));
   }
 
   Eigen::AlignedBox3d model_box;
-  for (const Eigen::Vector3d& xyz_in_ecef :
-       GPSTransform(GPSTransform::Ellipsoid::WGS84)
-           .EllipsoidToECEF(lat_lon_alts)) {
-    model_box.extend(model_from_ecef * xyz_in_ecef);
+  for (const Eigen::Vector3d& corner_in_ecef :
+       GPSTransform(GPSTransform::Ellipsoid::WGS84).EllipsoidToECEF(corners)) {
+    model_box.extend(model_from_ecef * corner_in_ecef);
   }
-  return model_box;
+
+  // Between the corners, the region bulges out of their box due to the
+  // curvature of the Earth. Linear interpolation over an angle d deviates from
+  // the curve by at most radius * d^2 / 8, which adds up over latitude and
+  // longitude.
+  constexpr double kMaxEarthRadius = 6.4e6;
+  const double max_radius =
+      kMaxEarthRadius + std::max(std::abs(lat_lon_alt_box.min().z()),
+                                 std::abs(lat_lon_alt_box.max().z()));
+  const double lat_extent = DegToRad(lat_lon_alt_box.diagonal().x());
+  const double lon_extent = DegToRad(lat_lon_alt_box.diagonal().y());
+  const Eigen::Vector3d padding = Eigen::Vector3d::Constant(
+      model_from_ecef.scale() * max_radius *
+      (lat_extent * lat_extent + lon_extent * lon_extent) / 8);
+  return Eigen::AlignedBox3d(model_box.min() - padding,
+                             model_box.max() + padding);
 }
 
 void WriteBoundingBox(const std::filesystem::path& reconstruction_path,
