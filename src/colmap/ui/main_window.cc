@@ -1249,11 +1249,13 @@ void MainWindow::ExportAs() {
         const std::shared_ptr<Reconstruction> reconstruction =
             reconstruction_manager_->Get(SelectedReconstructionIdx());
         if (filter == "NVM (*.nvm)") {
-          ExportNVM(*reconstruction, export_path);
+          THROW_CHECK(ExportNVM(*reconstruction, export_path))
+              << "Unsupported camera model";
         } else if (filter == "Bundler (*.out)") {
-          ExportBundler(*reconstruction,
-                        export_path,
-                        AddFileExtension(export_path, ".list.txt"));
+          THROW_CHECK(ExportBundler(*reconstruction,
+                                    export_path,
+                                    AddFileExtension(export_path, ".list.txt")))
+              << "Unsupported camera model";
         } else if (filter == "PLY (*.ply)") {
           ExportPLY(*reconstruction, export_path);
         } else if (filter == "VRML (*.wrl)") {
