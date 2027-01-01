@@ -236,9 +236,9 @@ void ReadImagesText(Reconstruction& reconstruction, std::istream& stream) {
     // NAME (remainder of the line, as names may contain whitespace)
     THROW_CHECK(std::getline(line_stream1 >> std::ws, image.Name()));
 
-    // POINTS2D
+    // POINTS2D (line may be missing for the last image if it has no points)
     if (!std::getline(stream, line)) {
-      break;
+      line.clear();
     }
 
     StringTrim(&line);
