@@ -147,6 +147,9 @@ void UndistortImages(
         LOG(WARNING) << "Cannot find image " << image_name;
       }
     }
+    // The undistorter treats an empty list as all images.
+    THROW_CHECK(image_names.empty() || !options.image_ids.empty())
+        << "None of the images in `image_names` exist in the reconstruction.";
     undistorter = std::make_unique<COLMAPUndistorter>(std::move(options),
                                                       undistort_camera_options,
                                                       reconstruction,

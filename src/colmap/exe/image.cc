@@ -344,6 +344,12 @@ int RunImageUndistorter(int argc, char** argv) {
     return EXIT_FAILURE;
   }
 
+  if (!image_list_path.empty() && output_type != "COLMAP") {
+    LOG(ERROR) << "`image_list_path` is only supported for `output_type` "
+                  "COLMAP.";
+    return EXIT_FAILURE;
+  }
+
   CreateDirIfNotExists(output_path);
 
   LOG_HEADING1("Reading reconstruction");
@@ -361,6 +367,12 @@ int RunImageUndistorter(int argc, char** argv) {
       } else {
         LOG(WARNING) << "Cannot find image " << image_name;
       }
+    }
+    // The undistorter treats an empty list as all images.
+    if (undistorter_options.image_ids.empty()) {
+      LOG(ERROR) << "None of the images in `image_list_path` exist in the "
+                    "reconstruction.";
+      return EXIT_FAILURE;
     }
   }
 
