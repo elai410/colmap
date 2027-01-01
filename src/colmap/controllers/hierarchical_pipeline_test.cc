@@ -3,10 +3,11 @@
 #include "colmap/controllers/hierarchical_pipeline.h"
 
 #include "colmap/estimators/alignment.h"
-#include "colmap/scene/database.h"
+#include "colmap/scene/database_sqlite.h"
 #include "colmap/scene/synthetic.h"
 #include "colmap/util/testing.h"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 namespace colmap {
@@ -204,6 +205,44 @@ TEST(HierarchicalPipeline, MultiReconstruction) {
     EXPECT_DOUBLE_EQ(mean_after_run,
                      reconstruction->ComputeMeanReprojectionError());
   }
+}
+
+TEST(HierarchicalPipeline, ImageNames) {
+  auto database = Database::Open(kInMemorySqliteDatabasePath);
+  Reconstruction gt_reconstruction;
+  SyntheticDatasetOptions synthetic_dataset_options;
+  synthetic_dataset_options.num_rigs = 2;
+  synthetic_dataset_options.num_cameras_per_rig = 1;
+  synthetic_dataset_options.num_frames_per_rig = 20;
+  synthetic_dataset_options.num_points3D = 100;
+  SynthesizeDataset(
+      synthetic_dataset_options, &gt_reconstruction, database.get());
+
+  HierarchicalPipelineOptions mapper_options;
+  // The listed images fit into one cluster, but the whole scene does not.
+  mapper_options.clustering_options.leaf_max_num_images = 10;
+  mapper_options.clustering_options.image_overlap = 3;
+  // Disable distortion prior for exact noiseless ground-truth recovery.
+  mapper_options.incremental_options.ba_extra_params_prior_weight = 0;
+  std::vector<std::string>& image_names =
+      mapper_options.incremental_options.image_names;
+  for (const Image& image : database->ReadAllImages()) {
+    if (image_names.size() < 10) {
+      image_names.push_back(image.Name());
+    }
+  }
+
+  auto reconstruction_manager = std::make_shared<ReconstructionManager>();
+  HierarchicalPipeline mapper(mapper_options, database, reconstruction_manager);
+  mapper.Run();
+
+  ASSERT_EQ(reconstruction_manager->Size(), 1);
+  const auto reconstruction = reconstruction_manager->Get(0);
+  std::vector<std::string> reg_image_names;
+  for (const image_t image_id : reconstruction->RegImageIds()) {
+    reg_image_names.push_back(reconstruction->Image(image_id).Name());
+  }
+  EXPECT_THAT(reg_image_names, testing::UnorderedElementsAreArray(image_names));
 }
 
 }  // namespace

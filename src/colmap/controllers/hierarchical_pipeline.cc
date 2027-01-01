@@ -104,6 +104,9 @@ HierarchicalPipeline::HierarchicalPipeline(
       static_cast<size_t>(options_.incremental_options.min_num_matches);
   database_cache_options.ignore_watermarks =
       options_.incremental_options.ignore_watermarks;
+  database_cache_options.image_names = {
+      options_.incremental_options.image_names.begin(),
+      options_.incremental_options.image_names.end()};
   database_cache_ = DatabaseCache::Create(*database, database_cache_options);
   timer.PrintMinutes();
 
