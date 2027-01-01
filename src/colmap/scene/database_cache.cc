@@ -35,6 +35,57 @@ std::vector<Eigen::Vector2d> FeatureKeypointsToPointsVector(
   return points;
 }
 
+// For backwards compatibility with databases from before having support for
+// rigs/frames, possibly with new images added since, creates a frame for each
+// image and a rig for each camera without one. New identifiers are offset by
+// the largest existing one to avoid collisions.
+void CreateMissingRigsAndFrames(const NodeHashMap<camera_t, Camera>& cameras,
+                                std::vector<Image>& images,
+                                NodeHashMap<rig_t, Rig>& rigs,
+                                NodeHashMap<frame_t, Frame>& frames) {
+  if (std::all_of(images.begin(), images.end(), [](const Image& image) {
+        return image.HasFrameId();
+      })) {
+    return;
+  }
+
+  rig_t max_rig_id = 0;
+  FlatHashMap<sensor_t, rig_t> sensor_to_rig_id;
+  for (const auto& [rig_id, rig] : rigs) {
+    max_rig_id = std::max(max_rig_id, rig_id);
+    for (const sensor_t& sensor_id : rig.SensorIds()) {
+      sensor_to_rig_id.emplace(sensor_id, rig_id);
+    }
+  }
+
+  for (const auto& [camera_id, camera] : cameras) {
+    const rig_t rig_id = max_rig_id + camera_id;
+    if (sensor_to_rig_id.emplace(camera.SensorId(), rig_id).second) {
+      Rig rig;
+      rig.SetRigId(rig_id);
+      rig.AddRefSensor(camera.SensorId());
+      rigs.emplace(rig_id, std::move(rig));
+    }
+  }
+
+  frame_t max_frame_id = 0;
+  for (const auto& [frame_id, _] : frames) {
+    max_frame_id = std::max(max_frame_id, frame_id);
+  }
+
+  for (Image& image : images) {
+    if (image.HasFrameId()) {
+      continue;
+    }
+    Frame frame;
+    frame.SetFrameId(max_frame_id + image.ImageId());
+    frame.SetRigId(sensor_to_rig_id.at(image.DataId().sensor_id));
+    frame.AddDataId(image.DataId());
+    image.SetFrameId(frame.FrameId());
+    frames.emplace(frame.FrameId(), std::move(frame));
+  }
+}
+
 }  // namespace
 
 DatabaseCache::DatabaseCache()
@@ -45,9 +96,6 @@ void DatabaseCache::Load(const Database& database, const Options& options) {
   cameras_.clear();
   frames_.clear();
   images_.clear();
-
-  const bool has_rigs = database.NumRigs() > 0;
-  const bool has_frames = database.NumFrames() > 0;
 
   //////////////////////////////////////////////////////////////////////////////
   // Load rigs
@@ -80,14 +128,6 @@ void DatabaseCache::Load(const Database& database, const Options& options) {
     std::vector<struct Camera> cameras = database.ReadAllCameras();
     cameras_.reserve(cameras.size());
     for (auto& camera : cameras) {
-      if (!has_rigs) {
-        // For backwards compatibility with old databases from before having
-        // support for rigs/frames, we create a rig for each camera.
-        class Rig rig;
-        rig.SetRigId(camera.camera_id);
-        rig.AddRefSensor(camera.SensorId());
-        rigs_.emplace(rig.RigId(), std::move(rig));
-      }
       cameras_.emplace(camera.camera_id, std::move(camera));
     }
   }
@@ -154,20 +194,8 @@ void DatabaseCache::Load(const Database& database, const Options& options) {
     std::vector<class Image> images = database.ReadAllImages();
     const size_t num_images = images.size();
 
-    for (auto& image : images) {
-      // For backwards compatibility with old databases from before having
-      // support for rigs/frames, we create a frame for each image.
-      if (has_frames) {
-        THROW_CHECK(image.HasFrameId());
-      } else {
-        class Frame frame;
-        frame.SetFrameId(image.ImageId());
-        frame.SetRigId(image.CameraId());
-        frame.AddDataId(image.DataId());
-        image.SetFrameId(frame.FrameId());
-        frames_.emplace(frame.FrameId(), std::move(frame));
-      }
-
+    CreateMissingRigsAndFrames(cameras_, images, rigs_, frames_);
+    for (const auto& image : images) {
       image_to_frame_id.emplace(image.ImageId(), image.FrameId());
     }
 
