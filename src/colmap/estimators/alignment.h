@@ -36,6 +36,7 @@ bool AlignReconstructionToPosePriors(
 // is verified by reprojecting common 3D point observations.
 // The min_inlier_observations threshold determines how many observations
 // in a common image must reproject within the given threshold.
+// Common images are matched by name and must have the same 2D points.
 bool AlignReconstructionsViaReprojections(
     const Reconstruction& src_reconstruction,
     const Reconstruction& tgt_reconstruction,
@@ -93,7 +94,9 @@ struct AlignmentErrorSummary {
 };
 
 // Aligns the source to the target reconstruction and merges cameras, images,
-// points3D into the target using the alignment. Returns false on failure.
+// points3D into the target using the alignment. Both reconstructions must be
+// derived from the same database, so that they share all ids and 2D points.
+// Returns false on failure.
 bool MergeReconstructions(double max_reproj_error,
                           const Reconstruction& src_reconstruction,
                           Reconstruction& tgt_reconstruction);

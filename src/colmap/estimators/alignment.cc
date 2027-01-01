@@ -46,7 +46,6 @@ struct ReconstructionAlignmentEstimator {
     std::vector<Eigen::Vector3d> proj_centers1(src_images.size());
     std::vector<Eigen::Vector3d> proj_centers2(tgt_images.size());
     for (size_t i = 0; i < src_images.size(); ++i) {
-      THROW_CHECK_EQ(src_images[i]->ImageId(), tgt_images[i]->ImageId());
       proj_centers1[i] = src_images[i]->ProjectionCenter();
       proj_centers2[i] = tgt_images[i]->ProjectionCenter();
     }
@@ -80,8 +79,6 @@ struct ReconstructionAlignmentEstimator {
     for (size_t i = 0; i < src_images.size(); ++i) {
       const Image& src_image = *src_images[i];
       const Image& tgt_image = *tgt_images[i];
-
-      THROW_CHECK_EQ(src_image.ImageId(), tgt_image.ImageId());
 
       const Camera& src_camera = *src_image.CameraPtr();
       const Camera& tgt_camera = *tgt_image.CameraPtr();
@@ -307,6 +304,17 @@ bool AlignReconstructionsViaReprojections(
   for (size_t i = 0; i < common_image_ids.size(); ++i) {
     src_images[i] = &src_reconstruction.Image(common_image_ids[i].first);
     tgt_images[i] = &tgt_reconstruction.Image(common_image_ids[i].second);
+    if (src_images[i]->NumPoints2D() != tgt_images[i]->NumPoints2D()) {
+      LOG(ERROR) << "Cannot align reconstructions: image \""
+                 << src_images[i]->Name() << "\" has "
+                 << src_images[i]->NumPoints2D()
+                 << " 2D points in the source reconstruction but "
+                 << tgt_images[i]->NumPoints2D()
+                 << " in the target. Both reconstructions must use the same "
+                 << "extracted features (e.g., be derived from the same "
+                 << "database).";
+      return false;
+    }
   }
 
   const auto report = ransac.Estimate(src_images, tgt_images);
@@ -495,30 +503,33 @@ bool MergeReconstructions(const double max_reproj_error,
   // consistent image_id<->name mapping (i.e. were derived from the same
   // database). If this assumption is violated -- e.g. the reconstructions were
   // built from independent databases that both number their images 1..N -- then
-  // distinct physical images end up with colliding ids. Detect the
-  // inconsistency via the image name and fail loudly instead.
+  // distinct physical images end up with colliding ids, or the same image has
+  // different ids. Detect the inconsistency and fail loudly instead.
   FlatHashSet<image_t> common_image_ids;
   common_image_ids.reserve(src_reconstruction.NumRegImages());
   FlatHashSet<image_t> missing_image_ids;
   missing_image_ids.reserve(src_reconstruction.NumRegImages());
   for (const image_t image_id : src_reconstruction.RegImageIds()) {
-    if (tgt_reconstruction.ExistsImage(image_id)) {
-      const std::string& src_name = src_reconstruction.Image(image_id).Name();
-      const std::string& tgt_name = tgt_reconstruction.Image(image_id).Name();
-      if (src_name != tgt_name) {
-        LOG(ERROR)
-            << "Cannot merge reconstructions: image_id=" << image_id
-            << " refers to \"" << src_name
-            << "\" in the source reconstruction but \"" << tgt_name
-            << "\" in the target. MergeReconstructions requires both "
-            << "reconstructions to share a consistent image_id<->name mapping "
-            << "(i.e., be derived from the same database).";
-        return false;
-      }
-      common_image_ids.insert(image_id);
-    } else {
+    const std::string& src_name = src_reconstruction.Image(image_id).Name();
+    const Image* tgt_image =
+        tgt_reconstruction.ExistsImage(image_id)
+            ? &tgt_reconstruction.Image(image_id)
+            : tgt_reconstruction.FindImageWithName(src_name);
+    if (tgt_image == nullptr) {
       missing_image_ids.insert(image_id);
+      continue;
     }
+    if (tgt_image->ImageId() != image_id || tgt_image->Name() != src_name) {
+      LOG(ERROR) << "Cannot merge reconstructions: image_id=" << image_id
+                 << " refers to \"" << src_name
+                 << "\" in the source reconstruction but image_id="
+                 << tgt_image->ImageId() << " refers to \"" << tgt_image->Name()
+                 << "\" in the target. MergeReconstructions requires both "
+                 << "reconstructions to share a consistent image_id<->name "
+                 << "mapping (i.e., be derived from the same database).";
+      return false;
+    }
+    common_image_ids.insert(image_id);
   }
 
   // Register the missing images in this src_reconstruction.
