@@ -18,25 +18,47 @@
 #include "colmap/util/misc.h"
 #include "colmap/util/threading.h"
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 
 namespace colmap {
 namespace {
 
-Eigen::Vector3d TransformLatLonAltToModelCoords(const Sim3d& tform,
-                                                const double lat,
-                                                const double lon,
-                                                const double alt) {
-  // Since this is intended for use in ENU aligned models we want to define the
-  // altitude along the ENU frame z axis and not the Earth's radius. Thus, we
-  // set the altitude to 0 when converting from LLA to ECEF and then we use the
-  // altitude at the end, after scaling, to set it as the z coordinate in the
-  // ENU frame.
-  Eigen::Vector3d xyz =
-      tform * GPSTransform(GPSTransform::Ellipsoid::WGS84)
-                  .EllipsoidToECEF({Eigen::Vector3d(lat, lon, 0.0)})[0];
-  xyz(2) = tform.scale() * alt;
-  return xyz;
+// Compute an axis-aligned box in model coordinates that contains a
+// latitude/longitude/altitude (WGS84) box. The model axes are generally not
+// aligned with east/north/up, so all corners are needed and the result can be
+// larger than the requested region.
+Eigen::AlignedBox3d ComputeModelBoxFromGPSBox(
+    const Sim3d& model_from_ecef, const Eigen::AlignedBox3d& lat_lon_alt_box) {
+  std::vector<Eigen::Vector3d> corners;
+  corners.reserve(8);
+  for (int i = 0; i < 8; ++i) {
+    corners.push_back(lat_lon_alt_box.corner(
+        static_cast<Eigen::AlignedBox3d::CornerType>(i)));
+  }
+
+  Eigen::AlignedBox3d model_box;
+  for (const Eigen::Vector3d& corner_in_ecef :
+       GPSTransform(GPSTransform::Ellipsoid::WGS84).EllipsoidToECEF(corners)) {
+    model_box.extend(model_from_ecef * corner_in_ecef);
+  }
+
+  // Between the corners, the region bulges out of their box due to the
+  // curvature of the Earth. Linear interpolation over an angle d deviates from
+  // the curve by at most radius * d^2 / 8, which adds up over latitude and
+  // longitude.
+  constexpr double kMaxEarthRadius = 6.4e6;
+  const double max_radius =
+      kMaxEarthRadius + std::max(std::abs(lat_lon_alt_box.min().z()),
+                                 std::abs(lat_lon_alt_box.max().z()));
+  const double lat_extent = DegToRad(lat_lon_alt_box.diagonal().x());
+  const double lon_extent = DegToRad(lat_lon_alt_box.diagonal().y());
+  const Eigen::Vector3d padding = Eigen::Vector3d::Constant(
+      model_from_ecef.scale() * max_radius *
+      (lat_extent * lat_extent + lon_extent * lon_extent) / 8);
+  return Eigen::AlignedBox3d(model_box.min() - padding,
+                             model_box.max() + padding);
 }
 
 void WriteBoundingBox(const std::filesystem::path& reconstruction_path,
@@ -663,7 +685,6 @@ int RunModelCropper(int argc, char** argv) {
   std::filesystem::path output_path;
   std::string boundary;
   std::filesystem::path gps_transform_path;
-  bool is_gps = false;
 
   OptionManager options;
   options.AddRequiredOption("input_path", &input_path);
@@ -697,28 +718,14 @@ int RunModelCropper(int argc, char** argv) {
   LOG_HEADING2("Calculating boundary coordinates");
   Eigen::AlignedBox3d bounding_box;
   if (boundary_elements.size() == 6) {
-    Sim3d tform;
+    bounding_box =
+        Eigen::AlignedBox3d(Eigen::Vector3d::Map(boundary_elements.data()),
+                            Eigen::Vector3d::Map(boundary_elements.data() + 3));
     if (!gps_transform_path.empty()) {
       LOG_HEADING2("Reading model to ECEF transform");
-      is_gps = true;
-      tform = Inverse(Sim3d::FromFile(gps_transform_path));
+      bounding_box = ComputeModelBoxFromGPSBox(
+          Inverse(Sim3d::FromFile(gps_transform_path)), bounding_box);
     }
-    bounding_box.min() =
-        is_gps ? TransformLatLonAltToModelCoords(tform,
-                                                 boundary_elements[0],
-                                                 boundary_elements[1],
-                                                 boundary_elements[2])
-               : Eigen::Vector3d(boundary_elements[0],
-                                 boundary_elements[1],
-                                 boundary_elements[2]);
-    bounding_box.max() =
-        is_gps ? TransformLatLonAltToModelCoords(tform,
-                                                 boundary_elements[3],
-                                                 boundary_elements[4],
-                                                 boundary_elements[5])
-               : Eigen::Vector3d(boundary_elements[3],
-                                 boundary_elements[4],
-                                 boundary_elements[5]);
   } else {
     bounding_box = reconstruction.ComputeBoundingBox(boundary_elements[0],
                                                      boundary_elements[1]);
@@ -942,14 +949,10 @@ int RunModelSplitter(int argc, char** argv) {
     file >> tile_key >> x1 >> y1 >> z1 >> x2 >> y2 >> z2;
     while (!file.fail()) {
       tile_keys.push_back(tile_key);
-      if (is_gps) {
-        exact_bboxes.emplace_back(
-            TransformLatLonAltToModelCoords(tform, x1, y1, z1),
-            TransformLatLonAltToModelCoords(tform, x2, y2, z2));
-      } else {
-        exact_bboxes.emplace_back(Eigen::Vector3d(x1, y1, z1),
-                                  Eigen::Vector3d(x2, y2, z2));
-      }
+      const Eigen::AlignedBox3d bbox(Eigen::Vector3d(x1, y1, z1),
+                                     Eigen::Vector3d(x2, y2, z2));
+      exact_bboxes.push_back(is_gps ? ComputeModelBoxFromGPSBox(tform, bbox)
+                                    : bbox);
       file >> tile_key >> x1 >> y1 >> z1 >> x2 >> y2 >> z2;
     }
   } else if (split_type == "extent") {

@@ -494,14 +494,19 @@ available as ``colmap [command]``:
   such as PLY or NVM.
 
 - ``model_cropper``: Crop model to specific bounding box described in GPS or
-  model coordinate system.
+  model coordinate system. GPS bounds (latitude/longitude in degrees and WGS84
+  altitude in meters) require ``--gps_transform_path``, the transform from the
+  input model to ECEF, e.g., as written by ``model_aligner --alignment_type ecef
+  --transform_path`` for the same input model. The model is cropped to the
+  enclosing box along the model axes, which can exceed the GPS bounds.
 
 - ``model_merger``: Attempt to merge two disconnected reconstructions,
   if they have common registered images.
 
 - ``model_splitter``: Divide model in rectangular sub-models specified from
   file containing bounding box coordinates, or max extent of sub-model, or
-  number of subdivisions in each dimension.
+  number of subdivisions in each dimension. Bounding boxes can be specified in
+  GPS coordinates in the same way as for ``model_cropper``.
 
 - ``model_transformer``: Transform coordinate frame of a model.
 
