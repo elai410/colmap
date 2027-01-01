@@ -6,6 +6,7 @@
 #include "colmap/geometry/sim3.h"
 #include "colmap/math/random.h"
 #include "colmap/math/random_eigen.h"
+#include "colmap/scene/database_sqlite.h"
 #include "colmap/scene/reconstruction.h"
 #include "colmap/scene/synthetic.h"
 #include "colmap/util/hash_containers.h"
@@ -39,6 +40,23 @@ Reconstruction GenerateReconstructionForAlignment() {
   synthetic_dataset_options.num_points3D = 50;
   SynthesizeDataset(synthetic_dataset_options, &reconstruction);
   return reconstruction;
+}
+
+// Simulates reconstructing the same images from another database, in which they
+// have different image ids.
+void OffsetImageIds(Reconstruction& reconstruction, image_t offset) {
+  auto database = Database::Open(kInMemorySqliteDatabasePath);
+  for (const auto& [_, camera] : reconstruction.Cameras()) {
+    database->WriteCamera(camera, /*use_camera_id=*/true);
+  }
+  for (const auto& [image_id, image] : reconstruction.Images()) {
+    Image database_image;
+    database_image.SetImageId(image_id + offset);
+    database_image.SetName(image.Name());
+    database_image.SetCameraId(image.CameraId());
+    database->WriteImage(database_image, /*use_image_id=*/true);
+  }
+  reconstruction.TranscribeImageIdsToDatabase(*database);
 }
 
 void RemoveRigFrames(Reconstruction& reconstruction, rig_t rig_id) {
@@ -180,6 +198,41 @@ TEST(Alignment, AlignReconstructionsViaReprojections) {
                                            /*max_reproj_error=*/2,
                                            &tgt_from_src));
   ExpectEqualSim3d(gt_tgt_from_src, tgt_from_src);
+}
+
+TEST(Alignment, AlignReconstructionsViaReprojectionsDifferentImageIds) {
+  Reconstruction src_reconstruction = GenerateReconstructionForAlignment();
+  Reconstruction tgt_reconstruction = src_reconstruction;
+  OffsetImageIds(tgt_reconstruction, 1000);
+
+  const Sim3d gt_tgt_from_src = TestSim3d();
+  tgt_reconstruction.Transform(gt_tgt_from_src);
+
+  Sim3d tgt_from_src;
+  ASSERT_TRUE(
+      AlignReconstructionsViaReprojections(src_reconstruction,
+                                           tgt_reconstruction,
+                                           /*min_inlier_observations=*/0.9,
+                                           /*max_reproj_error=*/2,
+                                           &tgt_from_src));
+  ExpectEqualSim3d(gt_tgt_from_src, tgt_from_src);
+}
+
+TEST(Alignment, AlignReconstructionsViaReprojectionsDifferentPoints2D) {
+  const Reconstruction src_reconstruction =
+      GenerateReconstructionForAlignment();
+  Reconstruction tgt_reconstruction = src_reconstruction;
+  tgt_reconstruction.Image(tgt_reconstruction.RegImageIds().front())
+      .Points2D()
+      .emplace_back();
+
+  Sim3d tgt_from_src;
+  EXPECT_FALSE(
+      AlignReconstructionsViaReprojections(src_reconstruction,
+                                           tgt_reconstruction,
+                                           /*min_inlier_observations=*/0.9,
+                                           /*max_reproj_error=*/2,
+                                           &tgt_from_src));
 }
 
 TEST(Alignment, AlignReconstructionsViaProjCenters) {
@@ -418,6 +471,19 @@ TEST(Alignment, MergeReconstructionsInconsistentImageNames) {
       /*max_reproj_error=*/1e-4, src_reconstruction, tgt_reconstruction));
   // The merge must abort before mutating the target reconstruction.
   EXPECT_EQ(tgt_reconstruction.NumImages(), num_tgt_images_before_merge);
+}
+
+TEST(Alignment, MergeReconstructionsDifferentImageIds) {
+  // Independent databases can also assign different ids to the same image,
+  // which must not be added again under its source id (see issue #3218).
+  const Reconstruction src_reconstruction =
+      GenerateReconstructionForAlignment();
+  Reconstruction tgt_reconstruction = src_reconstruction;
+  OffsetImageIds(tgt_reconstruction, 1000);
+
+  EXPECT_FALSE(MergeReconstructions(
+      /*max_reproj_error=*/1e-4, src_reconstruction, tgt_reconstruction));
+  EXPECT_EQ(tgt_reconstruction.NumImages(), src_reconstruction.NumImages());
 }
 
 TEST(Alignment, AlignReconstructionToOrigRigScales) {
