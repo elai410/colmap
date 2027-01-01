@@ -353,6 +353,26 @@ TEST_P(ParameterizedReaderWriterTests, RoundtripImageNamesWithWhitespace) {
   EXPECT_EQ(orig.Images(), test.Images());
 }
 
+TEST(ReconstructionText, ReadImagesWithoutLastPoints2DLine) {
+  const std::string images =
+      "1 1 0 0 0 0 0 0 1 image1.jpg\n"
+      "\n"
+      "2 1 0 0 0 1 2 3 1 image2.jpg";
+  for (const std::string ending : {"", "\n", "\n\n"}) {
+    SCOPED_TRACE(ending.size());
+    Reconstruction reconstruction;
+    reconstruction.AddCamera(Camera::CreateFromModelId(
+        1, CameraModelId::kSimplePinhole, 100, 200, 200));
+    std::stringstream stream(images + ending);
+    ReadImagesText(reconstruction, stream);
+    ASSERT_EQ(reconstruction.NumImages(), 2);
+    const Image& image = reconstruction.Image(2);
+    EXPECT_EQ(image.Name(), "image2.jpg");
+    EXPECT_EQ(image.NumPoints2D(), 0);
+    EXPECT_EQ(image.CamFromWorld().translation(), Eigen::Vector3d(1, 2, 3));
+  }
+}
+
 TEST(ReconstructionBinary, ReadImagesRejectsUnterminatedNames) {
   std::stringstream stream;
   WriteBinaryLittleEndian<uint64_t>(&stream, 1);  // num_reg_images
